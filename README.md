@@ -11,7 +11,7 @@ and nothing is sent anywhere.
 
 ## Download
 
-Get **`OPEN ALL CREATORS.exe`** from the
+Get **`OpenAllCreators.exe`** from the
 [latest release](../../releases/latest). There's no installer: put it in its own
 folder and double-click it.
 
