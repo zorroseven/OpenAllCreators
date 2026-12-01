@@ -1,0 +1,11 @@
+.venv/
+build/
+dist/
+__pycache__/
+*.pyc
+*.spec
+*.exe
+@AutomationLog.txt
+# your own data - stays on your PC
+creators.json
+excluded_creators.txt
