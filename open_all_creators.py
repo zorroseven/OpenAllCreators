@@ -140,16 +140,155 @@ def wake_accessibility(hwnd):
         pass
 
 
+# --- starting Infloww and opening Messages -----------------------------
+
+HOME_TITLE = "Infloww Home"
+MESSAGES_PRO_ITEM = "Messages Pro"     # left-sidebar item in Infloww Home
+
+
+def _infloww_windows():
+    return [(h, t) for h, t, c in _enum_windows()
+            if c == "Chrome_WidgetWin_1" and t.startswith("Infloww")
+            and "Visual Studio Code" not in t and " - Google Chrome" not in t]
+
+
+def _messages_windows():
+    return [(h, t) for h, t in _infloww_windows() if t.startswith(WINDOW_PREFIX)]
+
+
+def _find_infloww_exe():
+    """Infloww.exe (or its Start Menu shortcut) on this PC, or None."""
+    import glob
+    env = {k: os.environ.get(k, "") for k in ("ProgramFiles", "ProgramFiles(x86)",
+                                              "LOCALAPPDATA", "APPDATA", "ProgramData")}
+    patterns = [(env["LOCALAPPDATA"], ("Programs", "*nfloww*", "Infloww.exe")),
+                (env["LOCALAPPDATA"], ("*nfloww*", "Infloww.exe")),
+                (env["ProgramFiles"], ("*nfloww*", "Infloww.exe")),
+                (env["ProgramFiles(x86)"], ("*nfloww*", "Infloww.exe"))]
+    for base, parts in patterns:
+        if not base:
+            continue
+        hits = [h for h in glob.glob(os.path.join(base, *parts)) if os.path.isfile(h)]
+        if hits:
+            return sorted(hits)[0]
+    try:
+        import winreg
+        for root, key in ((winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+                          (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+                          (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")):
+            try:
+                base = winreg.OpenKey(root, key)
+            except OSError:
+                continue
+            for i in range(winreg.QueryInfoKey(base)[0]):
+                try:
+                    sub = winreg.OpenKey(base, winreg.EnumKey(base, i))
+                    if "infloww" not in str(winreg.QueryValueEx(sub, "DisplayName")[0]).lower():
+                        continue
+                    for v in ("InstallLocation", "DisplayIcon"):
+                        try:
+                            raw = str(winreg.QueryValueEx(sub, v)[0]).strip('"').split(",")[0]
+                        except OSError:
+                            continue
+                        exe = raw if raw.lower().endswith(".exe") else os.path.join(raw, "Infloww.exe")
+                        if raw and os.path.isfile(exe):
+                            return exe
+                except OSError:
+                    continue
+    except Exception:
+        pass
+    for base in (env["APPDATA"], env["ProgramData"]):
+        if not base:
+            continue
+        for lnk in sorted(glob.glob(os.path.join(base, "Microsoft", "Windows", "Start Menu",
+                                                 "Programs", "**", "Infloww*.lnk"), recursive=True)):
+            return lnk
+    return None
+
+
+def open_messages_window(log=print, timeout=120):
+    """Make sure an 'Infloww Messages' window exists: start Infloww if it
+    is closed, wait for Infloww Home, click 'Messages Pro' in its left
+    sidebar, and wait for the Messages window. Returns True when it's up."""
+    if _messages_windows():
+        return True
+    end = time.time() + timeout
+
+    if not _infloww_windows():
+        exe = _find_infloww_exe()
+        if exe is None:
+            raise RuntimeError("Infloww is not open and could not be found on this PC - "
+                               "open it yourself, then try again.")
+        log("Infloww is closed - starting it...")
+        try:
+            os.startfile(exe)
+        except Exception as e:
+            raise RuntimeError(f"Could not start Infloww: {e}")
+
+    log("Waiting for Infloww Home...")
+    home = None
+    while time.time() < end:
+        if _messages_windows():
+            return True
+        hits = [h for h, t in _infloww_windows() if t == HOME_TITLE]
+        if hits:
+            home = hits[0]
+            break
+        time.sleep(1.0)
+    if home is None:
+        raise RuntimeError("Infloww Home did not appear - open Infloww yourself, then try again.")
+
+    log("Opening Messages Pro...")
+    win = auto.ControlFromHandle(home)
+    clicked_at = 0.0
+    while time.time() < end:
+        if _messages_windows():
+            break
+        if time.time() - clicked_at > 15:       # (re)click every 15s until it opens
+            try:
+                win.SetActive()
+            except Exception:
+                pass
+            wake_accessibility(home)
+            time.sleep(0.5)
+            item = None
+            for n, d in dfs(win, max_depth=8):
+                if n.ControlTypeName == "MenuItemControl" and \
+                        (n.Name or "").startswith(MESSAGES_PRO_ITEM) and visible(n):
+                    item = n
+                    break
+            if item is not None:
+                r = item.BoundingRectangle
+                auto.Click((r.left + r.right) // 2, (r.top + r.bottom) // 2, waitTime=0.3)
+                clicked_at = time.time()
+        time.sleep(1.0)
+    if not _messages_windows():
+        raise RuntimeError("The Messages window did not open - open Messages Pro yourself, "
+                           "then try again.")
+
+    # The new window takes a moment to load its tab bar.
+    h = _messages_windows()[0][0]
+    w = auto.ControlFromHandle(h)
+    load_end = time.time() + 30
+    while time.time() < load_end:
+        wake_accessibility(h)
+        if any(n.ControlTypeName == "StatusBarControl" for n, d in dfs(w, max_depth=7)):
+            break
+        time.sleep(1.0)
+    time.sleep(2.0)
+    log("Messages is open.")
+    return True
+
+
 # --- Infloww Messages window -------------------------------------------
 
 class Messages:
-    def __init__(self):
-        hits = [(h, t) for h, t, c in _enum_windows()
-                if c == "Chrome_WidgetWin_1" and t.startswith(WINDOW_PREFIX)
-                and "Visual Studio Code" not in t]
+    def __init__(self, log=print):
+        open_messages_window(log=log)
+        hits = _messages_windows()
         if not hits:
-            raise SystemExit("Could not find the Infloww Messages window. "
-                             "Open Messages in Infloww, then run this again.")
+            raise RuntimeError("Could not find the Infloww Messages window. "
+                               "Open Messages in Infloww, then run this again.")
         self.hwnd, self.title = hits[0]
         self.win = auto.ControlFromHandle(self.hwnd)
 
@@ -661,7 +800,7 @@ def _clear_search(m):
 def read_creator_names(log=print):
     """Open the Creator list, read every creator name, close it again.
     Returns [(name, opened)]."""
-    m = Messages()
+    m = Messages(log=log)
     m.activate()
     before = m.open_tabs()
     if not ensure_creator_list(m):
@@ -681,9 +820,9 @@ def remove_creators(names, log=print, should_stop=lambda: False):
     so creators that aren't open are just reported, not hunted for."""
     wanted = {n.lower() for n in names}
     if not wanted:
-        log("Nobody is marked SKIP - nothing to remove.")
+        log("Nobody selected - nothing to close.")
         return [], []
-    m = Messages()
+    m = Messages(log=log)
     log(f"Window: {m.title}")
     m.activate()
     before = m.open_tabs()
@@ -719,15 +858,17 @@ def remove_creators(names, log=print, should_stop=lambda: False):
     log(f"Closed {len(closed)} of {len(to_close)}. "
         f"Tabs now open: {len(m.open_tabs()) + m.overflow_count()}.")
     if failed:
-        log("! Not closed: " + ", ".join(failed) + " - press REMOVE again to retry them.")
+        log("! Not closed: " + ", ".join(failed) + " - press CLOSE again to retry them.")
     return closed, failed
 
 
-def run(excluded, only=(), max_n=0, dry_run=False, log=print, should_stop=lambda: False):
-    """Open every creator not in `excluded` (lower-case names).
-    Returns (opened, failed) name lists."""
+def run(excluded, only=(), max_n=0, dry_run=False, log=print, should_stop=lambda: False,
+        close_skipped=False):
+    """Open every creator not in `excluded` (lower-case names). Skipped
+    creators are left alone, unless close_skipped is set, in which case
+    their open tabs are closed too. Returns (opened, failed) name lists."""
     excluded = {e.lower() for e in excluded}
-    m = Messages()
+    m = Messages(log=log)
     log(f"Window: {m.title}")
     m.activate()
 
@@ -763,7 +904,7 @@ def run(excluded, only=(), max_n=0, dry_run=False, log=print, should_stop=lambda
         targets = targets[:max_n]
 
     to_close = [name for name, opened, _ in cards
-                if (opened or name in before) and name.lower() in excluded
+                if close_skipped and (opened or name in before) and name.lower() in excluded
                 and (not only_l or name.lower() in only_l)]
     log(f"Skipping {n_excluded} on the skip list and {n_open} already open.")
     if to_close:

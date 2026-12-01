@@ -1,9 +1,8 @@
 # Open All Creators
 
-A small Windows app that opens every creator as a tab in
-[Infloww](https://infloww.com)'s **Messages** window, with no clicking on your
-part. You can mark creators to skip, and it closes the tabs of skipped
-creators that are already open.
+A small Windows app that opens your creators as tabs in
+[Infloww](https://infloww.com)'s **Messages Pro** window, with no clicking on
+your part. It can also close the creators you pick.
 
 It drives the real Infloww desktop app through Windows UI Automation, the same
 interface screen readers use. It uses no OCR, no screenshots and no API keys,
@@ -18,44 +17,59 @@ folder and double-click it.
 Windows SmartScreen may warn about an unrecognised app the first time. Click
 **More info → Run anyway**.
 
-## Using it
+The first time you open it, it loads your creators from Infloww by itself. If
+Infloww is closed, it starts it, opens Messages Pro, and reads your Creator
+list. Leave the mouse alone until the list appears.
 
-1. Open Infloww and its **Messages** window.
-2. Open the app and press **Refresh from Infloww**. It reads your creator list
-   (it opens Infloww's Creator list, reads every name, then closes it again).
-3. Search for creators and **click them to mark SKIP** (red). Click again to
-   unmark. **Skip all shown** and **Unskip all shown** apply to whatever the
-   search is showing.
-4. Press **START**. Every creator not marked SKIP gets opened (about 1.5
-   seconds each). If a SKIP creator is already open, its tab gets closed.
-5. **REMOVE SKIPPED** only closes the tabs of SKIP creators and opens nobody.
+## The two options
 
-While it runs, it uses your real mouse and keyboard, so leave the PC alone
-until it's done. A pop-up tells you when it has finished. **STOP** stops after
-the current creator.
+**1 · OPEN ALL EXCEPT**: click the creators you want to skip (they turn red),
+then press **OPEN ALL**. Everyone else gets opened. If you click nobody, it
+opens everyone. Creators that are already open are left as they are. This
+option never closes anything.
 
-It also copes with these things on its own:
-- **The idle screen:** it presses "Return to Messages Pro" if Messages has
-  gone idle.
-- **A full tab bar:** once the bar is full, Infloww moves older tabs into a
-  "N ⌄" menu. The tool still finds them and counts them.
-- **Notification pop-ups:** it clicks the top edge of the "+" and "×" icons,
-  because the pop-ups and unread badges cover the rest of them.
+**2 · CLOSE THESE**: click the creators whose tabs you want closed, then press
+**CLOSE**. This option never opens anything.
 
-Your settings are saved next to the exe:
+Each option remembers its own selection.
+
+## Your creator list
+
+- **Add a creator:** type the name in the box and press **+ Add** (or Enter).
+- **Remove one:** right-click the name.
+- **Refresh from Infloww:** re-reads the list from Infloww and keeps any names
+  you added yourself.
+
+Everything is saved next to the exe, so it's remembered next time:
 
 | File | What it holds |
 | --- | --- |
-| `creators.json` | the creator list from the last refresh |
-| `excluded_creators.txt` | your SKIP list, one name per line |
+| `creators.json` | your creator list |
+| `excluded_creators.txt` | who to skip in OPEN ALL EXCEPT |
+| `close_creators.txt` | who to close in CLOSE THESE |
+
+## While it runs
+
+It uses your real mouse and keyboard, so leave the PC alone until it's done. A
+pop-up tells you when it has finished, and **STOP** stops after the current
+creator. Opening takes about 1.5 seconds per creator.
+
+It also copes with these things on its own:
+- **Infloww closed:** it starts Infloww, then clicks **Messages Pro** in Infloww
+  Home.
+- **The idle screen:** it presses "Return to Messages Pro" if Messages has gone
+  idle.
+- **A full tab bar:** once the bar is full, Infloww moves older tabs into a
+  "N ⌄" menu. The tool still finds and closes those tabs.
+- **Notification pop-ups:** it clicks the top edge of the "+" and "×" icons,
+  because the pop-ups and unread badges cover the rest of them.
 
 ## How it works
 
-For each creator: press **+** → the "Creator list" tab opens → paste the
-name into **Search by Creator name** → click the card → the tab turns into
-that creator's tab. To close a tab, it searches the same way (clicking an
-already-open creator's card brings their tab to the front) and presses the
-**×** on the tab.
+To open a creator: press **+** → the "Creator list" tab opens → paste the
+name into **Search by Creator name** → click the card. To close one, it
+searches the same way (clicking an already-open creator's card brings their tab
+to the front) and presses the **×** on the tab.
 
 ## Running from source
 

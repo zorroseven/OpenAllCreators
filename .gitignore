@@ -9,3 +9,4 @@ __pycache__/
 # your own data - stays on your PC
 creators.json
 excluded_creators.txt
+close_creators.txt
