@@ -10,3 +10,4 @@ __pycache__/
 creators.json
 excluded_creators.txt
 close_creators.txt
+keep_chats.txt

@@ -23,6 +23,8 @@ Usage:
   python open_all_creators.py --dry-run        only list who would be opened
   python open_all_creators.py --only "CREATOR ONE" --only CREATOR2
   python open_all_creators.py --max 5          stop after 5 creators
+  python open_all_creators.py --clear-chats    close every fan chat tab on
+                                               every open creator
 Creators to skip go in excluded_creators.txt, one name per line.
 """
 import os
@@ -45,6 +47,7 @@ EXCLUDE_FILE = os.path.join(APP_DIR, "excluded_creators.txt")
 
 WINDOW_PREFIX = "Infloww Messages"
 TAB_BAR_MAX_Y = 65          # everything in the tab strip sits above this
+CHAT_BAR_MAX_Y = 110        # the fan chat-tab row sits right under it
 SEARCH_BOX_NAME = "Search by Creator name"
 CREATOR_LIST_TITLE = "Creator list"
 IDLE_BUTTON = "Return to Messages Pro"
@@ -526,6 +529,137 @@ class Messages:
             return True, None
         return False, "pressed x, but the tab is still open"
 
+    # --- fan chat tabs (the second row: "Home", then one tab per chat) ---
+    # Only the ACTIVE creator's chat row is in the tree. Its layout:
+    #   parent
+    #     group (the row)  ->  "Home" tab, then a group holding the chat tabs
+    #     button "N"       ->  overflow menu, when more chats than fit
+    # Each chat tab has its name and a small x (a ~16px group with one image).
+    def chat_bar(self):
+        """The active creator's chat-tab row, or None (e.g. on a Creator list)."""
+        for t in find_all_named(self.win, "Home", "TextControl"):
+            r = t.BoundingRectangle
+            if not (visible(t) and TAB_BAR_MAX_Y - 10 < r.top < CHAT_BAR_MAX_Y):
+                continue
+            n = t
+            for _ in range(8):
+                n = n.GetParentControl()
+                if n is None:
+                    break
+                if n.BoundingRectangle.width() > 600:
+                    return n
+        return None
+
+    @staticmethod
+    def _in_chat_row(r):
+        return TAB_BAR_MAX_Y - 10 < r.top and r.bottom <= CHAT_BAR_MAX_Y
+
+    def chat_state(self):
+        """([(name, text_left, x_centre)] for the visible chat tabs left to
+        right, number hidden in the overflow menu). ([], 0) with no row."""
+        bar = self.chat_bar()
+        if bar is None:
+            return [], 0
+        home_right = 0
+        texts_, xs = [], []
+        for n, d in dfs(bar, max_depth=8):
+            if not visible(n):
+                continue
+            r = n.BoundingRectangle
+            if not self._in_chat_row(r):
+                continue
+            if n.ControlTypeName == "TextControl" and n.Name:
+                if n.Name == "Home" and not home_right:
+                    home_right = r.right
+                elif home_right:
+                    texts_.append((r.left, n.Name))
+            elif (n.ControlTypeName == "GroupControl" and home_right and r.left > home_right
+                  and 10 <= r.width() <= 24 and r.height() <= 24
+                  and [c.ControlTypeName for c in n.GetChildren()] == ["ImageControl"]):
+                xs.append(((r.left + r.right) // 2, (r.top + r.bottom) // 2))
+        xs.sort()
+        texts_.sort()
+        tabs = []
+        for x in xs:
+            # The tab's name is the nearest text left of its x.
+            left = [t for t in texts_ if t[0] < x[0]]
+            name, tl = (left[-1][1], left[-1][0]) if left else ("", 0)
+            tabs.append((name, tl, x))
+        hidden = 0
+        parent = bar.GetParentControl()
+        if parent is not None:
+            for k in parent.GetChildren():
+                if k.ControlTypeName == "ButtonControl" and re.fullmatch(r"\d+", k.Name or "") \
+                        and visible(k) and self._in_chat_row(k.BoundingRectangle):
+                    hidden = int(k.Name)
+        return tabs, hidden
+
+    def _chat_text_lefts(self, name):
+        """Left edges of the visible texts called `name` in the chat row
+        (one native lookup - fast enough to poll)."""
+        return [n.BoundingRectangle.left for n in find_all_named(self.win, name, "TextControl")
+                if visible(n) and self._in_chat_row(n.BoundingRectangle)]
+
+    def close_all_chats(self, should_stop=lambda: False):
+        """Close every chat tab of the active creator by pressing its x,
+        always in the LEFTMOST slot (notification toasts cover the right
+        end of the row). The next tab slides into that slot, and chats in
+        the overflow menu slide into the row as room frees up. Returns
+        (closed, left_open)."""
+        closed, misses = 0, 0
+        while not should_stop():
+            self.refresh()
+            tabs, hidden = self.chat_state()
+            if not tabs:
+                if not hidden:
+                    return closed, 0
+                misses += 1                 # only overflow left: let the row catch up
+                if misses > 3:
+                    return closed, hidden
+                time.sleep(0.5)
+                continue
+            slot = tabs[0][2]
+            progressed = False
+            for i, (name, tl, x) in enumerate(tabs):
+                if should_stop():
+                    break
+                if i:
+                    # Wait until this tab has slid into the first slot.
+                    shift = x[0] - slot[0]
+                    if not name or not wait_for(
+                            lambda: any(abs(l - (tl - shift)) <= 40
+                                        for l in self._chat_text_lefts(name)), 2, poll=0.05):
+                        break
+                before = len(self._chat_text_lefts(name)) if name else 0
+                auto.Click(slot[0], slot[1], waitTime=0.02)
+                gone = wait_for(lambda: len(self._chat_text_lefts(name)) < before, 3, poll=0.05) \
+                    if name else (time.sleep(0.6) or True)
+                if not gone:
+                    break
+                closed += 1
+                progressed = True
+            if progressed:
+                misses = 0
+            else:
+                self.handle_idle()
+                misses += 1
+                if misses > 3:
+                    tabs, hidden = self.chat_state()
+                    return closed, len(tabs) + hidden
+        tabs, hidden = self.chat_state()
+        return closed, len(tabs) + hidden
+
+    def click_creator_tab(self, name):
+        """Switch to an open creator whose tab is visible in the top bar.
+        Clicks the avatar at the tab's top edge - away from the x, the
+        unread badges and the notification toasts."""
+        tab = self.visible_tab(name)
+        if tab is None:
+            return False
+        r = tab.BoundingRectangle
+        auto.Click(r.left + 22, r.top + 8, waitTime=0.1)
+        return True
+
     def close_creator_list(self):
         """Close a 'Creator list' tab via the x right after its title."""
         strip = self.tab_strip()
@@ -862,6 +996,83 @@ def remove_creators(names, log=print, should_stop=lambda: False):
     return closed, failed
 
 
+def clear_chats(skip=(), log=print, should_stop=lambda: False, max_n=0, hidden_first=False):
+    """Go through EVERY open creator and close all their fan chat tabs
+    (the row under the creator tabs), leaving just 'Home'. Each open chat
+    tab is a live page inside Infloww, so fewer tabs = less lag.
+    Creators in `skip` are left alone. Returns (total_closed, problems)."""
+    skip = {s.lower() for s in skip}
+    m = Messages(log=log)
+    log(f"Window: {m.title}")
+    m.activate()
+
+    # The creators in the 'N v' menu can't be read from the bar (and the
+    # bar's count can read 0 while it redraws), so always get every open
+    # creator from the Creator list's 'Opened' labels.
+    before = m.open_tabs()
+    if not ensure_creator_list(m):
+        raise RuntimeError("Could not open the Creator list (the '+' was not found or did nothing).")
+    _clear_search(m)
+    opened = [n for n, op, _ in m.read_cards() if op]
+    if CREATOR_LIST_TITLE not in before:
+        m.refresh()
+        m.close_creator_list()
+        wait_for(lambda: CREATOR_LIST_TITLE not in m.open_tabs(), 3, refresh=m.refresh)
+    m.refresh()
+    shown = [n for n in m.open_tabs() if n != CREATOR_LIST_TITLE]
+    hidden = [n for n in opened if n not in shown]
+    order = [n for n in (hidden + shown if hidden_first else shown + hidden)
+             if n.lower() not in skip]
+    n_skipped = len(shown) + len(hidden) - len(order)
+    if max_n:
+        order = order[:max_n]
+    log(f"Open creators: {len(shown) + len(hidden)}"
+        + (f"  ({n_skipped} skipped)" if n_skipped else ""))
+
+    total, problems = 0, []
+    start = time.time()
+    for i, name in enumerate(order, 1):
+        if should_stop():
+            log("Stopped.")
+            break
+        m.handle_idle()
+        m.refresh()
+        if m.visible_tab(name) is not None:
+            ok = m.click_creator_tab(name)
+        else:
+            ok = m.bring_forward_via_list(name) or m.bring_forward(name)
+        if not ok:
+            log(f"[{i}/{len(order)}] {name}: FAILED - could not switch to this creator")
+            problems.append(name)
+            continue
+        time.sleep(0.8)         # let the creator's chat row load
+        if wait_for(m.chat_bar, 4, refresh=m.refresh) is None:
+            log(f"[{i}/{len(order)}] {name}: FAILED - its chat tabs did not show")
+            problems.append(name)
+            continue
+        closed, left = m.close_all_chats(should_stop)
+        if not left and not should_stop():
+            # A slow page can add its tabs a moment late - look once more.
+            time.sleep(0.4)
+            more, left = m.close_all_chats(should_stop)
+            closed += more
+        total += closed
+        msg = f"closed {closed}" if closed else "no chat tabs"
+        if left:
+            msg += f" - {left} still open"
+            problems.append(name)
+        log(f"[{i}/{len(order)}] {name}: {msg}")
+
+    m.refresh()
+    if CREATOR_LIST_TITLE in m.open_tabs():     # don't leave a spare one behind
+        m.close_creator_list()
+    log("")
+    log(f"Closed {total} chat tabs on {len(order)} creators in {time.time() - start:.0f}s.")
+    if problems:
+        log("! Check these: " + ", ".join(problems) + " - press CLEAR again to retry.")
+    return total, problems
+
+
 def run(excluded, only=(), max_n=0, dry_run=False, log=print, should_stop=lambda: False,
         close_skipped=False):
     """Open every creator not in `excluded` (lower-case names). Skipped
@@ -971,8 +1182,13 @@ def main():
     ap.add_argument("--max", type=int, default=0, help="stop after N creators")
     ap.add_argument("--dry-run", action="store_true",
                     help="list who would be opened, open nothing")
+    ap.add_argument("--clear-chats", action="store_true",
+                    help="close every fan chat tab on every open creator")
     args = ap.parse_args()
     try:
+        if args.clear_chats:
+            clear_chats(log=lambda t: print(t, flush=True), max_n=args.max)
+            return
         run(load_excluded(), args.only, args.max, args.dry_run,
             log=lambda t: print(t, flush=True))
     except RuntimeError as e:

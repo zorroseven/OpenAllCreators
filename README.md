@@ -2,7 +2,8 @@
 
 A small Windows app that opens your creators as tabs in
 [Infloww](https://infloww.com)'s **Messages Pro** window, with no clicking on
-your part. It can also close the creators you pick.
+your part. It can also close the creators you pick, and clear out the fan chat
+tabs that pile up on every creator.
 
 It drives the real Infloww desktop app through Windows UI Automation, the same
 interface screen readers use. It uses no OCR, no screenshots and no API keys,
@@ -21,7 +22,7 @@ The first time you open it, it loads your creators from Infloww by itself. If
 Infloww is closed, it starts it, opens Messages Pro, and reads your Creator
 list. Leave the mouse alone until the list appears.
 
-## The two options
+## The three options
 
 **1 · OPEN ALL EXCEPT**: click the creators you want to skip (they turn red),
 then press **OPEN ALL**. Everyone else gets opened. If you click nobody, it
@@ -30,6 +31,13 @@ option never closes anything.
 
 **2 · CLOSE THESE**: click the creators whose tabs you want closed, then press
 **CLOSE**. This option never opens anything.
+
+**3 · CLEAR CHATS**: closes the fan chat tabs (the row under the creator tabs)
+on every open creator, leaving just **Home**. Infloww is built on Chromium, so
+every open chat tab costs memory, and clearing them makes it less laggy. Click
+the creators whose chats you want to keep (they turn blue), then press **CLEAR
+ALL CHATS**. If you click nobody, it clears everyone. It never closes a creator
+tab.
 
 Each option remembers its own selection.
 
@@ -47,6 +55,7 @@ Everything is saved next to the exe, so it's remembered next time:
 | `creators.json` | your creator list |
 | `excluded_creators.txt` | who to skip in OPEN ALL EXCEPT |
 | `close_creators.txt` | who to close in CLOSE THESE |
+| `keep_chats.txt` | whose chats to keep in CLEAR CHATS |
 
 ## While it runs
 
@@ -69,7 +78,10 @@ It also copes with these things on its own:
 To open a creator: press **+** → the "Creator list" tab opens → paste the
 name into **Search by Creator name** → click the card. To close one, it
 searches the same way (clicking an already-open creator's card brings their tab
-to the front) and presses the **×** on the tab.
+to the front) and presses the **×** on the tab. To clear chats, it switches to each open creator
+and presses the **×** on the leftmost chat tab until only Home is left. Chats in
+the overflow menu slide into the row as room frees up. That takes about 0.6
+seconds per chat tab.
 
 ## Running from source
 
@@ -85,6 +97,7 @@ There is also a command-line version:
 .venv\Scripts\python open_all_creators.py --dry-run      list who would be opened
 .venv\Scripts\python open_all_creators.py                open everyone not skipped
 .venv\Scripts\python open_all_creators.py --only "NAME"  just this creator
+.venv\Scripts\python open_all_creators.py --clear-chats  close every chat tab on every creator
 ```
 
 To build the exe:

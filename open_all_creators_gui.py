@@ -1,14 +1,17 @@
 """
-OPEN ALL CREATORS - window version. Two modes, nothing else:
+OPEN ALL CREATORS - window version. Three modes:
 
   1. OPEN ALL EXCEPT - click the creators you don't want opened (SKIP).
      Everyone else gets opened. Nobody clicked = open everyone.
      Never closes anything.
   2. CLOSE THESE     - click the creators whose tabs you want closed.
      Never opens anything.
+  3. CLEAR CHATS     - closes the fan chat tabs (the row under the
+     creator tabs) on every open creator, leaving just 'Home'. Click
+     creators to keep their chats. Fewer tabs = less lag.
 
 Each mode keeps its own selection, saved next to the exe right away
-(excluded_creators.txt and close_creators.txt). The creator list is cached
+(excluded_creators.txt, close_creators.txt, keep_chats.txt). The creator list is cached
 in creators.json; "Refresh from Infloww" re-reads it from Infloww.
 """
 import os
@@ -24,6 +27,7 @@ import open_all_creators as core
 
 CREATORS_FILE = os.path.join(core.APP_DIR, "creators.json")
 CLOSE_FILE = os.path.join(core.APP_DIR, "close_creators.txt")
+KEEP_CHATS_FILE = os.path.join(core.APP_DIR, "keep_chats.txt")
 
 BG = "#1b1b1f"
 PANEL = "#26262b"
@@ -32,8 +36,9 @@ DIM = "#9a9aa3"
 RED = "#e5484d"
 GREEN = "#30a46c"
 ORANGE = "#f08c2e"
+BLUE = "#3e7bfa"
 
-OPEN, CLOSE = "open", "close"
+OPEN, CLOSE, CHATS = "open", "close", "chats"
 
 
 def load_creators():
@@ -50,17 +55,17 @@ def save_creators(names):
         json.dump(names, f, indent=1, ensure_ascii=False)
 
 
-def load_close_list():
+def load_name_file(path):
     try:
-        with open(CLOSE_FILE, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return {l.split("#", 1)[0].strip().lower() for l in f if l.split("#", 1)[0].strip()}
     except Exception:
         return set()
 
 
-def save_close_list(names):
-    with open(CLOSE_FILE, "w", encoding="utf-8") as f:
-        f.write("# Creators selected in 'CLOSE THESE' - one per line.\n")
+def save_name_file(path, header, names):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(header + "\n")
         for n in sorted(names, key=str.lower):
             f.write(n + "\n")
 
@@ -69,13 +74,14 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("Open All Creators")
-        root.geometry("560x820")
+        root.geometry("620x820")
         root.minsize(460, 560)
         root.configure(bg=BG)
 
         self.creators = load_creators()
         self.selected = {OPEN: {n.lower() for n in core.load_excluded()},
-                         CLOSE: load_close_list()}
+                         CLOSE: load_name_file(CLOSE_FILE),
+                         CHATS: load_name_file(KEEP_CHATS_FILE)}
         self.mode = OPEN
         self.log_q = queue.Queue()
         self.worker = None
@@ -125,6 +131,9 @@ class App:
         self.close_tab = self._button(mf, "2   CLOSE THESE", lambda: self.set_mode(CLOSE),
                                       bold=True, size=11)
         self.close_tab.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        self.chats_tab = self._button(mf, "3   CLEAR CHATS", lambda: self.set_mode(CHATS),
+                                      bold=True, size=11)
+        self.chats_tab.pack(side="left", fill="x", expand=True, padx=(6, 0))
 
         self.hint = tk.Label(self.root, bg=BG, fg=DIM, font=("Segoe UI", 9), justify="left")
         self.hint.pack(anchor="w", pady=(8, 0), **pad)
@@ -158,6 +167,7 @@ class App:
         self.tree.column("status", width=110, stretch=False, anchor="e")
         self.tree.tag_configure("skip", foreground=RED)
         self.tree.tag_configure("close", foreground=ORANGE)
+        self.tree.tag_configure("keep", foreground=BLUE)
         self.tree.tag_configure("plain", foreground=FG)
         sb = ttk.Scrollbar(lf, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
@@ -188,16 +198,17 @@ class App:
         if self.busy():
             return
         self.mode = mode
-        on_open = mode == OPEN
-        self.open_tab.configure(bg=GREEN if on_open else PANEL, fg="white" if on_open else DIM,
-                                activebackground=GREEN if on_open else PANEL)
-        self.close_tab.configure(bg=ORANGE if not on_open else PANEL,
-                                 fg="white" if not on_open else DIM,
-                                 activebackground=ORANGE if not on_open else PANEL)
-        self.hint.configure(text=(
-            "Click who to skip. Nobody clicked = open everyone."
-            if on_open else
-            "Click who to close."))
+        for btn, m, color in ((self.open_tab, OPEN, GREEN), (self.close_tab, CLOSE, ORANGE),
+                              (self.chats_tab, CHATS, BLUE)):
+            on = m == mode
+            btn.configure(bg=color if on else PANEL, fg="white" if on else DIM,
+                          activebackground=color if on else PANEL)
+        self.hint.configure(text={
+            OPEN: "Click who to skip. Nobody clicked = open everyone.",
+            CLOSE: "Click who to close.",
+            CHATS: "Closes the fan chat tabs on every open creator (keeps 'Home').\n"
+                   "Click who to KEEP chats for. Nobody clicked = clear everyone.",
+        }[mode])
         self.refresh_list()
 
     # --- list -----------------------------------------------------------
@@ -206,7 +217,8 @@ class App:
             return
         q = self.search.get().strip().lower()
         sel = self.selected[self.mode]
-        label, tag = ("SKIP", "skip") if self.mode == OPEN else ("CLOSE", "close")
+        label, tag = {OPEN: ("SKIP", "skip"), CLOSE: ("CLOSE", "close"),
+                      CHATS: ("KEEP", "keep")}[self.mode]
         self.tree.delete(*self.tree.get_children())
         for n in self.creators:
             if q and q not in n.lower():
@@ -220,10 +232,15 @@ class App:
             self.count.configure(text=f"{n_sel} skipped  ·  {total - n_sel} will open")
             self.go_btn.configure(text=f"OPEN ALL  (except {n_sel})" if n_sel else "OPEN ALL",
                                   bg=GREEN, activebackground=GREEN)
-        else:
+        elif self.mode == CLOSE:
             self.count.configure(text=f"{n_sel} will close")
             self.go_btn.configure(text=f"CLOSE {n_sel}" if n_sel else "CLOSE",
                                   bg=ORANGE, activebackground=ORANGE)
+        else:
+            self.count.configure(text=f"{n_sel} kept  ·  every other open creator gets cleared")
+            self.go_btn.configure(text=f"CLEAR ALL CHATS  (except {n_sel})" if n_sel
+                                  else "CLEAR ALL CHATS",
+                                  bg=BLUE, activebackground=BLUE)
 
     def on_click(self, event):
         iid = self.tree.identify_row(event.y)
@@ -269,7 +286,10 @@ class App:
         def names(sel):
             return [known.get(s, s) for s in sel]
         core.save_excluded(names(self.selected[OPEN]))
-        save_close_list(names(self.selected[CLOSE]))
+        save_name_file(CLOSE_FILE, "# Creators selected in 'CLOSE THESE' - one per line.",
+                       names(self.selected[CLOSE]))
+        save_name_file(KEEP_CHATS_FILE, "# Creators whose chat tabs 'CLEAR CHATS' leaves open.",
+                       names(self.selected[CHATS]))
 
     # --- log ------------------------------------------------------------
     def log(self, text):
@@ -353,8 +373,10 @@ class App:
             return
         if self.mode == OPEN:
             self._open_all()
-        else:
+        elif self.mode == CLOSE:
             self._close_these()
+        else:
+            self._clear_chats()
 
     def _open_all(self):
         skips = set(self.selected[OPEN])
@@ -383,6 +405,20 @@ class App:
             msg = f"Closed {len(closed)} creator tabs."
             if failed:
                 msg += f"\n\nNot closed: {', '.join(failed)}\nPress CLOSE again to retry them."
+            self.log_q.put(lambda: messagebox.showinfo("Open All Creators", msg))
+        self._spawn(job)
+
+    def _clear_chats(self):
+        keep = set(self.selected[CHATS])
+        self.log("Clearing chat tabs - leave the mouse and keyboard alone until it's done.")
+
+        def job():
+            total, problems = core.clear_chats(keep, log=self.log,
+                                               should_stop=self.stop_flag.is_set)
+            msg = f"Closed {total} chat tabs."
+            if problems:
+                msg += (f"\n\nCheck these: {', '.join(problems)}\n"
+                        "Press CLEAR ALL CHATS again to retry them.")
             self.log_q.put(lambda: messagebox.showinfo("Open All Creators", msg))
         self._spawn(job)
 
